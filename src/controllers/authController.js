@@ -86,11 +86,18 @@ const requestPin = asyncHandler(async (req, res) => {
     await issuePin(email, fbUser.displayName);
   } catch (err) {
     if (err && err.code === 'EMAIL_NOT_CONFIGURED') {
-      throw new ApiError(503, 'Failed to send email. Try again');
+      throw new ApiError(503, 'Email service is not configured on the server. Contact support.');
     }
+    // Surface Gmail's SMTP error class so the frontend can hint at the real cause.
     // eslint-disable-next-line no-console
-    console.error('[auth] PIN email send failed:', err.message);
-    throw new ApiError(502, 'Failed to send email. Try again');
+    console.error(`[auth] PIN email send failed: code=${err.code} message=${err.message}`);
+    const hint =
+      err.code === 'EAUTH'
+        ? 'Server email credentials rejected by provider.'
+        : err.code === 'ETIMEDOUT' || err.code === 'ECONNECTION' || err.code === 'ESOCKET'
+        ? 'Could not reach email server. Please try again in a moment.'
+        : 'Failed to send email. Please try again.';
+    throw new ApiError(502, hint);
   }
 
   res.json({ success: true, message: 'A 6-digit PIN has been sent to your email.' });

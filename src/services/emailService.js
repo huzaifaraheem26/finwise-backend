@@ -211,13 +211,33 @@ async function sendPinEmail({ to, pin, displayName, expiryMins = 15 }) {
     throw err;
   }
 
-  await transport.sendMail({
-    from: process.env.EMAIL_FROM || `FINWISE <${process.env.EMAIL_USER}>`,
-    to,
-    subject: `Your FINWISE password reset PIN: ${pin}`,
-    html: resetPinHtml({ displayName, pin, expiryMins }),
-  });
-  return true;
+  // IMPORTANT: the From address must match the authenticated Gmail account.
+  // Gmail SMTP will rewrite spoofed From headers to the auth user anyway,
+  // but many receivers (Outlook, corporate filters) spam-file the message
+  // because the header address (e.g. no-reply@finwise.app) fails SPF/DKIM
+  // against gmail.com. Force alignment here.
+  const from = `FINWISE <${process.env.EMAIL_USER}>`;
+
+  try {
+    const info = await transport.sendMail({
+      from,
+      to,
+      subject: `Your FINWISE password reset PIN: ${pin}`,
+      html: resetPinHtml({ displayName, pin, expiryMins }),
+      text: `Your FINWISE password reset PIN is ${pin}. It expires in ${expiryMins} minutes.`,
+    });
+    // eslint-disable-next-line no-console
+    console.log(
+      `[email] PIN sent to ${to} — messageId=${info.messageId} ` +
+        `accepted=${JSON.stringify(info.accepted)} rejected=${JSON.stringify(info.rejected)} ` +
+        `response=${info.response}`
+    );
+    return true;
+  } catch (err) {
+    // eslint-disable-next-line no-console
+    console.error(`[email] PIN send FAILED for ${to}: code=${err.code} message=${err.message}`);
+    throw err;
+  }
 }
 
 /**
@@ -268,18 +288,25 @@ async function sendBudgetAlert(uid, budget, spent, level) {
 
   try {
     const transport = getTransport();
-    await transport.sendMail({
+    const info = await transport.sendMail({
       from: `FINWISE <${process.env.EMAIL_USER}>`,
       to: opts.to,
       subject: critical
         ? `⚠️ ${opts.category} budget exceeded`
         : `${opts.category} budget at ${opts.percent}%`,
       html: budgetAlertHtml(opts),
+      text: critical
+        ? `You've reached ${opts.percent}% of your ${opts.category} budget.`
+        : `Heads up — you've used ${opts.percent}% of your ${opts.category} budget.`,
     });
+    // eslint-disable-next-line no-console
+    console.log(
+      `[email] alert sent to ${opts.to} — messageId=${info.messageId} accepted=${JSON.stringify(info.accepted)} rejected=${JSON.stringify(info.rejected)}`
+    );
     return true;
   } catch (err) {
     // eslint-disable-next-line no-console
-    console.error('[email] send failed:', err.message);
+    console.error(`[email] alert send FAILED for ${opts.to}: code=${err.code} message=${err.message}`);
     return false;
   }
 }
