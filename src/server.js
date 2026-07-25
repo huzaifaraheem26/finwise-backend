@@ -31,6 +31,8 @@ const CORS_ORIGIN =
     ? true
     : FRONTEND_URL.split(',').map((o) => o.trim()).filter(Boolean);
 
+app.set('trust proxy', 1);
+
 /* ---------- Core middleware ---------- */
 app.use(helmet());
 app.use(

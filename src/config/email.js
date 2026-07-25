@@ -10,17 +10,20 @@ function getTransport() {
   const user = process.env.EMAIL_USER;
   const pass = process.env.EMAIL_PASS;
   if (!user || !pass) {
-    // eslint-disable-next-line no-console
     console.warn('⚠️  Email not configured (EMAIL_USER/EMAIL_PASS missing). Alerts will be logged only.');
     transport = null;
     return null;
   }
 
+  // ✅ TIMEOUT ADD KARO (120 seconds)
   transport = nodemailer.createTransport({
     service: 'gmail',
     auth: { user, pass },
+    timeout: 120000,              // 120 seconds
+    connectionTimeout: 120000,
+    socketTimeout: 120000
   });
-  // eslint-disable-next-line no-console
+  
   console.log('✅ Email transport ready (Gmail).');
   return transport;
 }
@@ -38,11 +41,9 @@ async function verifyEmailTransport() {
   if (!t) return false;
   try {
     await t.verify();
-    // eslint-disable-next-line no-console
     console.log('✅ Email SMTP connection verified.');
     return true;
   } catch (err) {
-    // eslint-disable-next-line no-console
     console.warn('⚠️  Email transport verify failed:', err.message);
     return false;
   }
