@@ -6,12 +6,17 @@ const {
   requestPin,
   resetPassword,
   resendPin,
+  linkGoogle,
 } = require('../controllers/authController');
 const { requireAuth } = require('../middleware/auth');
 const { pinRequestLimiter } = require('../middleware/rateLimit');
 
 // Verify a Firebase ID token and upsert the user record.
 router.post('/verify', requireAuth, verify);
+
+// Collapse a duplicate Firebase account onto the original email/password
+// account when Google Sign-In on the same email created a second UID.
+router.post('/link-google', requireAuth, linkGoogle);
 
 /* ---------- Password reset by 6-digit PIN (public) ---------- */
 // Request/resend a PIN send an email, so they're throttled per-IP.

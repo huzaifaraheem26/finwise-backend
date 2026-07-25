@@ -13,7 +13,7 @@ const bcrypt = require('bcryptjs');
 const User = require('../models/User');
 const ResetPin = require('../models/ResetPin');
 const { asyncHandler, ApiError } = require('../middleware/error');
-const { isFirebaseReady, getUserByEmail, updateUserPassword } = require('../config/firebase');
+const { isFirebaseReady, getUserByEmail, getUserByUid, updateUserPassword, deleteUser } = require('../config/firebase');
 const { sendPinEmail } = require('../services/emailService');
 
 /* ---------- Password-reset-by-PIN configuration ---------- */
@@ -174,23 +174,40 @@ const resendPin = requestPin;
  */
 exports.verify = asyncHandler(async (req, res) => {
   const { uid, email, name, picture } = req.user;
+  const normalizedEmail = normEmail(email);
 
   // Upsert: create on first login, otherwise return the existing record.
   // We only overwrite fields Firebase is authoritative about (email/photo)
   // and never clobber a displayName the user later customised on our side.
   let user = await User.findOne({ firebaseUid: uid });
 
+  if (!user && normalizedEmail) {
+    // No record for this UID, but a record with the same email may already
+    // exist from a prior sign-up (typically: user created the account with
+    // email/password, then later signed in with Google — Firebase may issue
+    // a different UID if the project is misconfigured, or after account
+    // linking the provider UID changes). Adopt the existing record onto
+    // this UID instead of creating a duplicate, so all the user's
+    // transactions/budgets/goals stay attached to them.
+    user = await User.findOne({ email: normalizedEmail });
+    if (user) {
+      user.firebaseUid = uid;
+      if (picture && !user.photoURL) user.photoURL = picture;
+      await user.save();
+    }
+  }
+
   if (!user) {
     user = await User.create({
       firebaseUid: uid,
-      email: email || '',
-      displayName: name || (email ? email.split('@')[0] : 'User'),
+      email: normalizedEmail,
+      displayName: name || (normalizedEmail ? normalizedEmail.split('@')[0] : 'User'),
       photoURL: picture || '',
     });
   } else {
     // Keep email/photo fresh from the identity provider.
     let dirty = false;
-    if (email && user.email !== email) { user.email = email; dirty = true; }
+    if (normalizedEmail && user.email !== normalizedEmail) { user.email = normalizedEmail; dirty = true; }
     if (picture && user.photoURL !== picture) { user.photoURL = picture; dirty = true; }
     if (dirty) await user.save();
   }
@@ -206,3 +223,91 @@ exports.verify = asyncHandler(async (req, res) => {
 exports.requestPin = requestPin;
 exports.resetPassword = resetPassword;
 exports.resendPin = resendPin;
+
+/**
+ * POST /api/auth/link-google
+ * Called by the client immediately after a successful Google sign-in when the
+ * email matches an account that already has a password credential.
+ *
+ * Firebase may have created a second UID for the Google login (if the project
+ * was ever configured with "multiple accounts per email"). If it did, we:
+ *   1. move our Mongo User record onto the ORIGINAL (email/password) UID,
+ *   2. delete the duplicate Google-only Firebase account,
+ * so future logins with EITHER method resolve to the same identity and
+ * email/password login keeps working.
+ *
+ * Requires a valid Firebase ID token in Authorization (middleware/auth.js).
+ * The token's UID is treated as the caller; we NEVER take a UID from the body.
+ */
+exports.linkGoogle = asyncHandler(async (req, res) => {
+  if (!isFirebaseReady()) {
+    throw new ApiError(503, 'Server auth not configured. Add FIREBASE_* env vars.');
+  }
+
+  const callerUid = req.user.uid;
+  const email = normEmail(req.user.email);
+  if (!email) throw new ApiError(400, 'Token has no email claim');
+
+  const caller = await getUserByUid(callerUid);
+  if (!caller) throw new ApiError(404, 'Firebase user not found');
+
+  // Every Firebase account that shares this email address.
+  // getUserByEmail() only returns one — for the duplicate case we need to
+  // check both the caller and the "canonical" record.
+  const canonical = await getUserByEmail(email);
+  if (!canonical || canonical.uid === callerUid) {
+    // Already single-account: nothing to link. Make sure our Mongo record
+    // is attached to this UID and return.
+    await User.findOneAndUpdate(
+      { email },
+      { $set: { firebaseUid: callerUid } },
+      { new: true }
+    );
+    return res.json({ success: true, linked: false, message: 'No linking needed' });
+  }
+
+  // Two Firebase accounts share the email. Prefer the one that has a
+  // password provider (that's the account the user originally signed up with
+  // and expects to keep logging into with email + password).
+  const callerHasPassword = (caller.providerData || []).some((p) => p.providerId === 'password');
+  const canonicalHasPassword = (canonical.providerData || []).some((p) => p.providerId === 'password');
+
+  let keepUid;
+  let dropUid;
+  if (canonicalHasPassword && !callerHasPassword) {
+    keepUid = canonical.uid; dropUid = callerUid;
+  } else if (callerHasPassword && !canonicalHasPassword) {
+    keepUid = callerUid; dropUid = canonical.uid;
+  } else {
+    // Both or neither have a password provider — keep the older account
+    // (lower creationTime) so pre-existing app data wins.
+    const callerCreated = Number(caller.metadata?.creationTime ? Date.parse(caller.metadata.creationTime) : 0);
+    const canonicalCreated = Number(canonical.metadata?.creationTime ? Date.parse(canonical.metadata.creationTime) : 0);
+    if (canonicalCreated && (!callerCreated || canonicalCreated <= callerCreated)) {
+      keepUid = canonical.uid; dropUid = callerUid;
+    } else {
+      keepUid = callerUid; dropUid = canonical.uid;
+    }
+  }
+
+  // Point the Mongo user at the surviving UID (adopts data if the doc was on
+  // the other UID). Guaranteed one row per email by our own schema use.
+  await User.findOneAndUpdate(
+    { email },
+    { $set: { firebaseUid: keepUid } },
+    { new: true, upsert: true, setDefaultsOnInsert: true }
+  );
+
+  // Remove the duplicate Firebase account. This is destructive in Firebase
+  // but reversible on our side (the user simply signs in with the surviving
+  // provider). We only delete after the Mongo record is safely repointed.
+  await deleteUser(dropUid);
+
+  res.json({
+    success: true,
+    linked: true,
+    keptUid: keepUid,
+    droppedUid: dropUid,
+    message: 'Accounts merged. Sign in with either email/password or Google.',
+  });
+});

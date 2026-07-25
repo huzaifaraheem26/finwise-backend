@@ -39,19 +39,34 @@ const verifyToken = asyncHandler(async (req, res, next) => {
     picture: decoded.picture || '',
   };
 
-  // Lazy user provisioning: create the User doc on first authenticated request.
-  req.user.dbUser = await User.findOneAndUpdate(
-    { firebaseUid: decoded.uid },
-    {
-      $setOnInsert: {
-        firebaseUid: decoded.uid,
-        email: req.user.email,
-        displayName: req.user.name,
-        photoURL: req.user.picture,
+  // Lazy user provisioning. First try by firebaseUid; if that misses, adopt
+  // any existing record for the same email onto this UID so the user's
+  // history (transactions, budgets, goals) survives a provider switch
+  // (e.g. adding Google Sign-In to an email/password account).
+  const email = (req.user.email || '').trim().toLowerCase();
+  let dbUser = await User.findOne({ firebaseUid: decoded.uid });
+  if (!dbUser && email) {
+    dbUser = await User.findOneAndUpdate(
+      { email, firebaseUid: { $ne: decoded.uid } },
+      { $set: { firebaseUid: decoded.uid } },
+      { new: true }
+    );
+  }
+  if (!dbUser) {
+    dbUser = await User.findOneAndUpdate(
+      { firebaseUid: decoded.uid },
+      {
+        $setOnInsert: {
+          firebaseUid: decoded.uid,
+          email,
+          displayName: req.user.name,
+          photoURL: req.user.picture,
+        },
       },
-    },
-    { new: true, upsert: true, setDefaultsOnInsert: true }
-  );
+      { new: true, upsert: true, setDefaultsOnInsert: true }
+    );
+  }
+  req.user.dbUser = dbUser;
 
   next();
 });

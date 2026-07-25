@@ -88,11 +88,47 @@ function updateUserPassword(uid, newPassword) {
   return admin.auth().updateUser(uid, { password: newPassword });
 }
 
+/**
+ * Look up a Firebase user by UID.
+ * @param {string} uid
+ * @returns {Promise<admin.auth.UserRecord|null>}
+ */
+async function getUserByUid(uid) {
+  if (!initialised) {
+    throw new Error('Firebase Admin not initialised');
+  }
+  try {
+    return await admin.auth().getUser(uid);
+  } catch (err) {
+    if (err && err.code === 'auth/user-not-found') return null;
+    throw err;
+  }
+}
+
+/**
+ * Delete a Firebase user by UID (used to collapse duplicate accounts created
+ * when the project had "multiple accounts per email" enabled). Safe to call
+ * on a UID that no longer exists — resolves either way.
+ */
+async function deleteUser(uid) {
+  if (!initialised) {
+    throw new Error('Firebase Admin not initialised');
+  }
+  try {
+    await admin.auth().deleteUser(uid);
+  } catch (err) {
+    if (err && err.code === 'auth/user-not-found') return;
+    throw err;
+  }
+}
+
 module.exports = {
   admin,
   initFirebase,
   isFirebaseReady,
   verifyIdToken,
   getUserByEmail,
+  getUserByUid,
   updateUserPassword,
+  deleteUser,
 };

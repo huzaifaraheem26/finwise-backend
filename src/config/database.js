@@ -22,10 +22,20 @@ async function connectDB() {
 
   const conn = await mongoose.connect(uri, {
     serverSelectionTimeoutMS: 10000,
+    // Explicit default so a URI missing the db-name segment (`.../?opts`)
+    // still lands in a named DB instead of silently writing to `test`.
+    dbName: process.env.MONGODB_DB || 'finwise',
   });
 
   // eslint-disable-next-line no-console
   console.log(`✅ MongoDB connected: ${conn.connection.host}/${conn.connection.name}`);
+  if (conn.connection.name === 'test') {
+    // eslint-disable-next-line no-console
+    console.warn(
+      '⚠️  Connected to the default "test" database. Add a db name to MONGODB_URI ' +
+        '(e.g. mongodb+srv://.../finwise?...) or set MONGODB_DB.'
+    );
+  }
 
   mongoose.connection.on('error', (err) => {
     // eslint-disable-next-line no-console

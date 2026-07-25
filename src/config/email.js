@@ -1,13 +1,3 @@
-/**
- * Nodemailer transport (Gmail SMTP).
- *
- * Degrades gracefully: if EMAIL_USER / EMAIL_PASS are absent, getTransport()
- * returns null and emailService logs the message instead of sending. Core
- * features never break because email is unconfigured.
- *
- * EMAIL_PASS must be a Gmail *App Password* (16 chars), not your login
- * password — generate at https://myaccount.google.com/apppasswords
- */
 const nodemailer = require('nodemailer');
 
 let transport;
