@@ -31,6 +31,7 @@ const CORS_ORIGIN =
     ? true
     : FRONTEND_URL.split(',').map((o) => o.trim()).filter(Boolean);
 
+// ✅ Trust proxy (for rate limiting behind Render proxy)
 app.set('trust proxy', 1);
 
 /* ---------- Core middleware ---------- */
@@ -78,16 +79,16 @@ async function start() {
   // MongoDB is required; connectDB exits the process on failure.
   await connectDB();
 
+  // ✅ Bind to 0.0.0.0 for Render
   server.listen(PORT, '0.0.0.0', () => {
-  console.log(`🚀 FINWISE API listening on http://0.0.0.0:${PORT}`);
-});
+    console.log(`🚀 FINWISE API listening on http://0.0.0.0:${PORT}`);
+  });
 }
 
 start();
 
 // Fail loudly on unhandled rejections rather than dying silently.
 process.on('unhandledRejection', (reason) => {
-  // eslint-disable-next-line no-console
   console.error('Unhandled rejection:', reason);
 });
 

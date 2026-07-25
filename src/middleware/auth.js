@@ -9,6 +9,8 @@
 const { verifyIdToken, isFirebaseReady } = require('../config/firebase');
 const User = require('../models/User');
 const { ApiError } = require('./error');
+const express = require('express');
+const router = express.Router();
 
 const asyncHandler = (fn) => (req, res, next) =>
   Promise.resolve(fn(req, res, next)).catch(next);
@@ -39,10 +41,7 @@ const verifyToken = asyncHandler(async (req, res, next) => {
     picture: decoded.picture || '',
   };
 
-  // Lazy user provisioning. First try by firebaseUid; if that misses, adopt
-  // any existing record for the same email onto this UID so the user's
-  // history (transactions, budgets, goals) survives a provider switch
-  // (e.g. adding Google Sign-In to an email/password account).
+  // Lazy user provisioning
   const email = (req.user.email || '').trim().toLowerCase();
   let dbUser = await User.findOne({ firebaseUid: decoded.uid });
   if (!dbUser && email) {
@@ -71,7 +70,62 @@ const verifyToken = asyncHandler(async (req, res, next) => {
   next();
 });
 
+// ============================================
+// 📧 EMAIL STATUS DIAGNOSTIC ENDPOINT
+// ============================================
+router.get('/email-status', async (req, res) => {
+  try {
+    const user = process.env.EMAIL_USER || '';
+    let pass = process.env.EMAIL_PASS || '';
+    const passRawLength = pass.length;
+    const passStripped = pass.replace(/\s/g, '');
+    const passStrippedLength = passStripped.length;
+
+    let smtpVerify = 'not-tested';
+    let smtpError = null;
+
+    if (req.query.verify === '1') {
+      try {
+        const { getTransport } = require('../config/email');
+        const transporter = getTransport();
+        if (transporter) {
+          await transporter.verify();
+          smtpVerify = 'ok';
+        } else {
+          smtpVerify = 'failed';
+          smtpError = { message: 'Transport not configured' };
+        }
+      } catch (err) {
+        smtpVerify = 'failed';
+        smtpError = {
+          code: err.code || 'UNKNOWN',
+          message: err.message || 'Unknown error',
+          response: err.response || null
+        };
+      }
+    }
+
+    res.json({
+      configured: !!(user && passStripped),
+      userPresent: !!user,
+      passPresent: !!passStripped,
+      passRawLength,
+      passStrippedLength,
+      is16Chars: passStrippedLength === 16,
+      smtpVerify,
+      smtpError,
+      timestamp: new Date().toISOString()
+    });
+  } catch (error) {
+    res.status(500).json({
+      error: error.message,
+      timestamp: new Date().toISOString()
+    });
+  }
+});
+
 // Exported under both names used across the route files.
 module.exports = verifyToken;
 module.exports.verifyToken = verifyToken;
 module.exports.requireAuth = verifyToken;
+module.exports.router = router;
