@@ -76,10 +76,9 @@ async function start() {
   // MongoDB is required; connectDB exits the process on failure.
   await connectDB();
 
-  server.listen(PORT, () => {
-    // eslint-disable-next-line no-console
-    console.log(`🚀 FINWISE API listening on http://localhost:${PORT}`);
-  });
+  server.listen(PORT, '0.0.0.0', () => {
+  console.log(`🚀 FINWISE API listening on http://0.0.0.0:${PORT}`);
+});
 }
 
 start();
