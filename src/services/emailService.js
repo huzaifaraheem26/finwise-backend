@@ -1,14 +1,14 @@
 /**
  * emailService.js
  * ---------------
- * Sends professional, responsive HTML emails for budget alerts using the
- * Nodemailer transport configured in config/email.js (Gmail SMTP).
+ * Sends professional, responsive HTML emails (budget alerts + password-reset
+ * PINs) via the Brevo HTTP API configured in config/email.js.
  *
  * All functions no-op gracefully (log + resolve) when email is not configured,
- * so the rest of the app never breaks because SMTP creds are missing.
+ * so the rest of the app never breaks because email creds are missing.
  */
 
-const { getTransport, isEmailEnabled } = require('../config/email');
+const { sendEmail, isEmailEnabled } = require('../config/email');
 
 /** Brand palette — kept in sync with the frontend theme (#76ABAE). */
 const BRAND = {
@@ -199,10 +199,9 @@ function resetPinHtml({ displayName, pin, expiryMins }) {
  * @throws {Error} when email is not configured or the send fails.
  */
 async function sendPinEmail({ to, pin, displayName, expiryMins = 15 }) {
-  const transport = getTransport();
-  if (!transport) {
+  if (!isEmailEnabled()) {
     // Email is optional app-wide, but the PIN flow is useless without it.
-    // In dev (no SMTP) we log the PIN so the flow is still testable, then
+    // In dev (no creds) we log the PIN so the flow is still testable, then
     // signal "not sent" so the controller can respond honestly.
     // eslint-disable-next-line no-console
     console.log(`[email] (dev) reset PIN for ${to}: ${pin} (expires in ${expiryMins}m)`);
@@ -211,27 +210,16 @@ async function sendPinEmail({ to, pin, displayName, expiryMins = 15 }) {
     throw err;
   }
 
-  // IMPORTANT: the From address must match the authenticated Gmail account.
-  // Gmail SMTP will rewrite spoofed From headers to the auth user anyway,
-  // but many receivers (Outlook, corporate filters) spam-file the message
-  // because the header address (e.g. no-reply@finwise.app) fails SPF/DKIM
-  // against gmail.com. Force alignment here.
-  const from = `FINWISE <${process.env.EMAIL_USER}>`;
-
   try {
-    const info = await transport.sendMail({
-      from,
+    const info = await sendEmail({
       to,
+      toName: displayName,
       subject: `Your FINWISE password reset PIN: ${pin}`,
       html: resetPinHtml({ displayName, pin, expiryMins }),
       text: `Your FINWISE password reset PIN is ${pin}. It expires in ${expiryMins} minutes.`,
     });
     // eslint-disable-next-line no-console
-    console.log(
-      `[email] PIN sent to ${to} — messageId=${info.messageId} ` +
-        `accepted=${JSON.stringify(info.accepted)} rejected=${JSON.stringify(info.rejected)} ` +
-        `response=${info.response}`
-    );
+    console.log(`[email] PIN sent to ${to} — messageId=${info.messageId}`);
     return true;
   } catch (err) {
     // eslint-disable-next-line no-console
@@ -287,10 +275,9 @@ async function sendBudgetAlert(uid, budget, spent, level) {
   };
 
   try {
-    const transport = getTransport();
-    const info = await transport.sendMail({
-      from: `FINWISE <${process.env.EMAIL_USER}>`,
+    const info = await sendEmail({
       to: opts.to,
+      toName: opts.displayName,
       subject: critical
         ? `⚠️ ${opts.category} budget exceeded`
         : `${opts.category} budget at ${opts.percent}%`,
@@ -300,9 +287,7 @@ async function sendBudgetAlert(uid, budget, spent, level) {
         : `Heads up — you've used ${opts.percent}% of your ${opts.category} budget.`,
     });
     // eslint-disable-next-line no-console
-    console.log(
-      `[email] alert sent to ${opts.to} — messageId=${info.messageId} accepted=${JSON.stringify(info.accepted)} rejected=${JSON.stringify(info.rejected)}`
-    );
+    console.log(`[email] alert sent to ${opts.to} — messageId=${info.messageId}`);
     return true;
   } catch (err) {
     // eslint-disable-next-line no-console

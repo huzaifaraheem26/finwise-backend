@@ -10,7 +10,7 @@ const {
 } = require('../controllers/authController');
 const { requireAuth } = require('../middleware/auth');
 const { pinRequestLimiter } = require('../middleware/rateLimit');
-const { getTransport, isEmailEnabled } = require('../config/email');
+const { isEmailEnabled, verifyEmailTransport, getEmailSender } = require('../config/email');
 
 // Verify a Firebase ID token and upsert the user record.
 router.post('/verify', requireAuth, verify);
@@ -25,38 +25,19 @@ router.post('/link-google', requireAuth, linkGoogle);
 // re-verifies the SMTP connection right now. Useful for post-deploy checks
 // on hosts where the boot log is hard to inspect (Render, Railway, etc).
 router.get('/email-status', async (req, res) => {
-  const user = process.env.EMAIL_USER || '';
-  const passRaw = process.env.EMAIL_PASS || '';
-  const passStripped = passRaw.replace(/\s+/g, '');
-  const from = process.env.EMAIL_FROM || '';
+  const sender = getEmailSender();
+  const apiKey = process.env.BREVO_API_KEY || '';
   const info = {
     configured: isEmailEnabled(),
-    emailUser: user ? `${user.slice(0, 3)}***@${user.split('@')[1] || ''}` : null,
-    passPresent: !!passRaw,
-    passRawLength: passRaw.length,
-    passStrippedLength: passStripped.length,
-    fromHeaderConfigured: from || '(default → uses EMAIL_USER)',
+    transport: 'brevo-api',
+    apiKeyPresent: !!apiKey,
+    apiKeyLooksValid: apiKey.startsWith('xkeysib-'),
+    sender: sender ? sender.email : null,
     node: process.version,
   };
 
   if (req.query.verify === '1') {
-    const t = getTransport();
-    if (!t) {
-      info.smtpVerify = 'skipped (transport not configured)';
-    } else {
-      try {
-        await t.verify();
-        info.smtpVerify = 'ok';
-      } catch (err) {
-        info.smtpVerify = 'failed';
-        info.smtpError = {
-          code: err.code || null,
-          command: err.command || null,
-          response: err.response || null,
-          message: err.message,
-        };
-      }
-    }
+    info.apiVerify = (await verifyEmailTransport()) ? 'ok' : 'failed';
   }
   res.json({ success: true, data: info });
 });

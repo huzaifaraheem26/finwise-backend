@@ -19,6 +19,7 @@
   "author": "FINWISE FYP",
   "license": "MIT",
   "dependencies": {
+    "@getbrevo/brevo": "^6.0.2",
     "bcryptjs": "^2.4.3",
     "cors": "^2.8.5",
     "crypto-js": "^4.2.0",

@@ -75,45 +75,28 @@ const verifyToken = asyncHandler(async (req, res, next) => {
 // ============================================
 router.get('/email-status', async (req, res) => {
   try {
-    const user = process.env.EMAIL_USER || '';
-    let pass = process.env.EMAIL_PASS || '';
-    const passRawLength = pass.length;
-    const passStripped = pass.replace(/\s/g, '');
-    const passStrippedLength = passStripped.length;
+    const { isEmailEnabled, getEmailSender, verifyEmailTransport } = require('../config/email');
+    const apiKey = process.env.BREVO_API_KEY || '';
+    const sender = getEmailSender();
 
-    let smtpVerify = 'not-tested';
-    let smtpError = null;
+    let apiVerify = 'not-tested';
+    let apiError = null;
 
     if (req.query.verify === '1') {
-      try {
-        const { getTransport } = require('../config/email');
-        const transporter = getTransport();
-        if (transporter) {
-          await transporter.verify();
-          smtpVerify = 'ok';
-        } else {
-          smtpVerify = 'failed';
-          smtpError = { message: 'Transport not configured' };
-        }
-      } catch (err) {
-        smtpVerify = 'failed';
-        smtpError = {
-          code: err.code || 'UNKNOWN',
-          message: err.message || 'Unknown error',
-          response: err.response || null
-        };
+      apiVerify = (await verifyEmailTransport()) ? 'ok' : 'failed';
+      if (apiVerify === 'failed') {
+        apiError = { message: 'Brevo API verify failed — check server logs for status/body' };
       }
     }
 
     res.json({
-      configured: !!(user && passStripped),
-      userPresent: !!user,
-      passPresent: !!passStripped,
-      passRawLength,
-      passStrippedLength,
-      is16Chars: passStrippedLength === 16,
-      smtpVerify,
-      smtpError,
+      configured: isEmailEnabled(),
+      transport: 'brevo-api',
+      apiKeyPresent: !!apiKey,
+      apiKeyLooksValid: apiKey.startsWith('xkeysib-'),
+      sender: sender ? sender.email : null,
+      apiVerify,
+      apiError,
       timestamp: new Date().toISOString()
     });
   } catch (error) {
