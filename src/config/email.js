@@ -9,8 +9,6 @@ function getTransport() {
 
   let user = process.env.EMAIL_USER || '';
   let pass = process.env.EMAIL_PASS || '';
-
-  // ✅ Auto-strip spaces from App Password
   pass = pass.replace(/\s/g, '');
 
   if (!user || !pass) {
@@ -19,11 +17,14 @@ function getTransport() {
     return null;
   }
 
-  // ✅ Explicit Gmail SMTP with STARTTLS (more reliable than 'service: gmail')
+  // ✅ Brevo SMTP (Works on Render free tier)
+  const host = process.env.SMTP_HOST || 'smtp-relay.brevo.com';
+  const port = parseInt(process.env.SMTP_PORT) || 587;
+
   transport = nodemailer.createTransport({
-    host: 'smtp.gmail.com',
-    port: 587,
-    secure: false, // STARTTLS
+    host: host,
+    port: port,
+    secure: false, // TLS
     auth: { 
       user: user, 
       pass: pass 
@@ -31,11 +32,14 @@ function getTransport() {
     timeout: 60000,
     connectionTimeout: 60000,
     socketTimeout: 60000,
-    logger: process.env.NODE_ENV === 'development',
-    debug: process.env.NODE_ENV === 'development'
+    tls: {
+      rejectUnauthorized: false
+    },
+    debug: process.env.NODE_ENV === 'development',
+    logger: process.env.NODE_ENV === 'development'
   });
 
-  console.log('✅ Email transport ready (Gmail SMTP).');
+  console.log(`✅ Email transport ready (${host}:${port}).`);
   return transport;
 }
 
