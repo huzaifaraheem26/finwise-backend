@@ -13,11 +13,23 @@ exports.getProfile = asyncHandler(async (req, res) => {
   res.json({ success: true, data: user.toClient() });
 });
 
-/** PUT /api/user/profile — only displayName & photoURL are editable here. */
+/** PUT /api/user/profile — displayName, photoURL & preferences (currency, emailAlerts). */
 exports.updateProfile = asyncHandler(async (req, res) => {
   const update = {};
   if (typeof req.body.displayName === 'string') update.displayName = req.body.displayName.trim();
   if (typeof req.body.photoURL === 'string') update.photoURL = req.body.photoURL.trim();
+  // Preferences can arrive nested (preferences.currency) or flat (currency) for
+  // convenience. Only whitelisted keys are written, using dot-paths so the rest
+  // of the preferences sub-document is preserved.
+  const prefs = req.body.preferences || {};
+  const currency = req.body.currency != null ? req.body.currency : prefs.currency;
+  const emailAlerts = req.body.emailAlerts != null ? req.body.emailAlerts : prefs.emailAlerts;
+  if (typeof currency === 'string' && currency.trim()) {
+    update['preferences.currency'] = currency.trim().toUpperCase();
+  }
+  if (typeof emailAlerts === 'boolean') {
+    update['preferences.emailAlerts'] = emailAlerts;
+  }
 
   const user = await User.findOneAndUpdate(
     { firebaseUid: req.user.uid },
